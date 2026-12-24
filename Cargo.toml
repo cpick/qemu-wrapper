@@ -16,7 +16,7 @@ log = { version = "0.4.27", default-features = false, features = [
   "release_max_level_warn",
   "std",
 ] }
-nix = { version = "0.31.3", default-features = false, features = [
+nix = { version = "0.32.0", default-features = false, features = [
   "fs",
   "poll",
   "signal",
