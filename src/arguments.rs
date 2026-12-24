@@ -46,9 +46,7 @@ pub struct Arguments {
 
 impl Arguments {
     fn usage(argv0: Option<impl AsRef<str>>, usage: &str) -> Error {
-        let argv0 = argv0
-            .map(|argv0| argv0.as_ref().to_owned())
-            .unwrap_or_default();
+        let argv0 = argv0.map_or_default(|argv0| argv0.as_ref().to_owned());
         anyhow!("Usage: {argv0} [OPTIONS]\n\n{usage}")
     }
 
