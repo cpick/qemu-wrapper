@@ -9,7 +9,7 @@ use std::{
     marker::{PhantomData, PhantomPinned},
 };
 
-pub const QEMU_PLUGIN_VERSION: c_int = 4;
+pub const QEMU_PLUGIN_VERSION: c_int = 7;
 
 pub type qemu_plugin_id_t = u64;
 
@@ -36,19 +36,24 @@ pub struct qemu_plugin_insn {
 pub type qemu_plugin_cb_flags = c_uint;
 pub const QEMU_PLUGIN_CB_NO_REGS: qemu_plugin_cb_flags = 0;
 
-pub type qemu_plugin_simple_cb_t = Option<unsafe extern "C" fn(id: qemu_plugin_id_t)>;
+pub type qemu_plugin_udata_cb_t = Option<unsafe extern "C" fn(userdata: *mut c_void)>;
 pub type qemu_plugin_vcpu_udata_cb_t =
     Option<unsafe extern "C" fn(vcpu_index: c_uint, userdata: *mut c_void)>;
 pub type qemu_plugin_vcpu_tb_trans_cb_t =
-    Option<unsafe extern "C" fn(id: qemu_plugin_id_t, tb: *mut qemu_plugin_tb)>;
+    Option<unsafe extern "C" fn(tb: *mut qemu_plugin_tb, userdata: *mut c_void)>;
 
 // provided by the QEMU executable that loads the plugin (see `build.rs`)
 unsafe extern "C" {
-    pub fn qemu_plugin_uninstall(id: qemu_plugin_id_t, cb: qemu_plugin_simple_cb_t);
+    pub fn qemu_plugin_uninstall(
+        id: qemu_plugin_id_t,
+        cb: qemu_plugin_udata_cb_t,
+        userdata: *mut c_void,
+    );
 
     pub fn qemu_plugin_register_vcpu_tb_trans_cb(
         id: qemu_plugin_id_t,
         cb: qemu_plugin_vcpu_tb_trans_cb_t,
+        userdata: *mut c_void,
     );
 
     pub fn qemu_plugin_register_vcpu_insn_exec_cb(

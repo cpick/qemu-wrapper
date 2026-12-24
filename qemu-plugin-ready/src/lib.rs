@@ -169,9 +169,13 @@ mod plugin {
         ensure!(installed, "plugin already configured");
 
         // SAFETY: `id` is this plugin's and `on_translation_block_translate` matches the callback
-        // type
+        // type and ignores its `userdata`
         unsafe {
-            ffi::qemu_plugin_register_vcpu_tb_trans_cb(id, Some(on_translation_block_translate));
+            ffi::qemu_plugin_register_vcpu_tb_trans_cb(
+                id,
+                Some(on_translation_block_translate),
+                ptr::null_mut(),
+            );
         };
 
         Ok(())
@@ -181,8 +185,8 @@ mod plugin {
     ///
     /// Must only be called by QEMU, which ensures that `tb` is valid for the duration of the call.
     unsafe extern "C" fn on_translation_block_translate(
-        _id: ffi::qemu_plugin_id_t,
         tb: *mut ffi::qemu_plugin_tb,
+        _userdata: *mut c_void,
     ) {
         let ready = READY.get().expect("plugin configured");
 
@@ -235,7 +239,7 @@ mod plugin {
         unsafe { ffi::qemu_plugin_outs(c"VM has signaled that it is ready\n".as_ptr()) };
         // SAFETY: `ready.id` is this plugin's and it is uninstalled at most once since its `fd`
         // is only taken once
-        unsafe { ffi::qemu_plugin_uninstall(ready.id, None) };
+        unsafe { ffi::qemu_plugin_uninstall(ready.id, None, ptr::null_mut()) };
     }
 }
 
