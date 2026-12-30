@@ -2,15 +2,19 @@ use std::{
     env,
     ffi::OsString,
     fs,
-    os::unix::fs::PermissionsExt,
+    io::{self, Read as _, Seek as _},
+    os::{fd::AsFd as _, unix::fs::PermissionsExt},
     path::{Path, PathBuf},
     process,
 };
 
-use nix::sys::{
-    signal::{self, Signal},
-    stat::Mode,
-    wait::WaitStatus,
+use nix::{
+    sys::{
+        signal::{self, Signal},
+        stat::Mode,
+        wait::WaitStatus,
+    },
+    unistd::dup2_stderr,
 };
 use qemu_wrapper::QemuWrapper;
 use serde::Deserialize;
@@ -53,6 +57,35 @@ fn test_guest_binary(name: &str) -> OsString {
         .with_target(&config.build.target)
         .build()
         .expect("build test binary orderly")
+}
+
+/// Run `function`, returning its result and what was written to stderr, including by its children
+fn capture_stderr<T>(function: impl FnOnce() -> T) -> (T, String) {
+    let path = PathBuf::from_iter([
+        env!("CARGO_TARGET_TMPDIR"),
+        &format!("stderr-{}", process::id()),
+    ]);
+    let mut file = fs::File::options()
+        .read(true)
+        .append(true)
+        .create_new(true)
+        .open(&path)
+        .expect("create stderr file");
+    fs::remove_file(&path).expect("remove stderr file");
+
+    let original = io::stderr()
+        .as_fd()
+        .try_clone_to_owned()
+        .expect("clone stderr");
+    dup2_stderr(&file).expect("replace stderr");
+    let result = function();
+    dup2_stderr(&original).expect("restore stderr");
+
+    let mut stderr = String::new();
+    file.rewind().expect("rewind stderr file");
+    file.read_to_string(&mut stderr).expect("read stderr file");
+    eprint!("{stderr}");
+    (result, stderr)
 }
 
 #[test]
@@ -107,8 +140,8 @@ fn main() {
     let qemu_wrapper = QemuWrapper::new().expect("qemu wrapper new");
     signal::raise(Signal::SIGINT).expect("signal raise");
 
-    let status = qemu_wrapper
-        .run([
+    let (status, stderr) = capture_stderr(|| {
+        qemu_wrapper.run([
             &env::args().next().expect("env args next"), // arbitrary
             "--ready-for-exit-signal-port",
             &format!("{READY_FOR_EXIT_SIGNAL_PORT:#04x}"),
@@ -143,9 +176,14 @@ fn main() {
             "-nographic",
             "-no-reboot",
         ])
-        .expect("run orderly status");
+    });
+    let status = status.expect("run orderly status");
     assert!(
         matches!(status, WaitStatus::Exited(_process_id, 0)),
         "unexpected status: {status:?}"
+    );
+    assert!(
+        !stderr.contains("deprecated"),
+        "deprecated QEMU usage: {stderr}"
     );
 }

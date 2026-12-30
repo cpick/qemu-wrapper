@@ -96,8 +96,8 @@ fn spawn_qemu_child(
                     .to_str()
                     .ok_or_else(|| anyhow!("invalid listener: '{}'", listener.display()))?
             ),
-            "-mon",
-            "chardev=mon0",
+            "-object",
+            "monitor-hmp,id=monitor0,chardev=mon0",
             "-device",
             &format!("isa-debug-exit,iobase={exit_port:#04x},iosize=0x01"),
             "-plugin",
