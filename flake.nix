@@ -63,7 +63,6 @@
 
         commonArgs = {
           inherit src;
-          cargoExtraArgs = "--locked --workspace";
           strictDeps = true;
         };
 
@@ -72,41 +71,9 @@
           inherit cargoArtifacts;
         };
 
-        qemuPluginReadySrcDir = ./qemu-plugin-ready;
-
-        qemu-plugin-ready = craneLib.buildPackage (
-          commonArgsAndCargoArtifacts
-          // {
-            inherit (craneLib.crateNameFromCargoToml { src = qemuPluginReadySrcDir; }) pname version;
-
-            cargoExtraArgs = "--locked --package qemu-plugin-ready";
-
-            patches = [
-              (pkgs.writeText "empty-src-main-rs.patch" ''
-                diff --git a/src/main.rs b/src/main.rs
-                new file mode 100644
-              '')
-            ];
-
-            src = lib.fileset.toSource {
-              root = ./.;
-              fileset = lib.fileset.unions (
-                rootCargoSources
-                ++ [
-                  (craneLib.fileset.commonCargoSources qemuPluginReadySrcDir)
-                ]
-              );
-            };
-          }
-        );
-
-        libraryPathEnvVar =
-          if pkgs.stdenv.hostPlatform.isDarwin then "DYLD_FALLBACK_LIBRARY_PATH" else "LD_LIBRARY_PATH";
-
         qemu-wrapper = craneLib.buildPackage (
           commonArgsAndCargoArtifacts
           // {
-            cargoExtraArgs = "--locked --package qemu-wrapper";
             nativeBuildInputs = [
               pkgs.makeBinaryWrapper
               pkgs.qemu
@@ -114,16 +81,8 @@
 
             postInstall = ''
               wrapProgram $out/bin/qemu-wrapper \
-                --prefix PATH : ${lib.makeBinPath [ pkgs.qemu ]} \
-                --prefix ${libraryPathEnvVar} : ${lib.makeLibraryPath [ qemu-plugin-ready ]}
+                --prefix PATH : ${lib.makeBinPath [ pkgs.qemu ]}
             '';
-
-            patches = [
-              (pkgs.writeText "empty-plugin-lib-rs.patch" ''
-                diff --git a/qemu-plugin-ready/src/lib.rs b/qemu-plugin-ready/src/lib.rs
-                new file mode 100644
-              '')
-            ];
 
             src = lib.fileset.toSource {
               root = ./.;
@@ -131,7 +90,6 @@
                 rootCargoSources
                 ++ [
                   ./test-guest/config
-                  (craneLib.fileset.cargoTomlAndLock qemuPluginReadySrcDir)
                   (craneLib.fileset.commonCargoSources ./src)
                   (craneLib.fileset.commonCargoSources ./tests)
                 ]
@@ -171,7 +129,6 @@
                   rootCargoSources
                   ++ [
                     ./test-guest/config
-                    (craneLib.fileset.commonCargoSources qemuPluginReadySrcDir)
                     (craneLib.fileset.commonCargoSources ./src)
                     (craneLib.fileset.commonCargoSources ./tests)
                   ]
@@ -184,7 +141,7 @@
         };
 
         packages = {
-          inherit qemu-plugin-ready qemu-wrapper;
+          inherit qemu-wrapper;
           default = qemu-wrapper;
         };
 

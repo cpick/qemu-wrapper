@@ -1,7 +1,5 @@
 [workspace]
-default-members = [".", "qemu-plugin-ready"]
-members = ["qemu-plugin-ready"]
-resolver = "3"
+# intentionally empty, prevents searching parent directories for a workspace
 
 [package]
 name = "qemu-wrapper"
