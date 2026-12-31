@@ -55,11 +55,16 @@
           ];
 
         craneLib = ((crane.mkLib pkgs).overrideToolchain toolchain);
-        src = craneLib.cleanCargoSource ./.;
-        rootCargoSources = [
-          ./Cargo.lock
-          ./Cargo.toml
-        ];
+        src = lib.fileset.toSource {
+          root = ./.;
+          fileset = lib.fileset.unions [
+            ./Cargo.lock
+            ./Cargo.toml
+            ./test-guest/config
+            (craneLib.fileset.commonCargoSources ./src)
+            (craneLib.fileset.commonCargoSources ./tests)
+          ];
+        };
 
         commonArgs = {
           inherit src;
@@ -83,18 +88,6 @@
               wrapProgram $out/bin/qemu-wrapper \
                 --prefix PATH : ${lib.makeBinPath [ pkgs.qemu ]}
             '';
-
-            src = lib.fileset.toSource {
-              root = ./.;
-              fileset = lib.fileset.unions (
-                rootCargoSources
-                ++ [
-                  ./test-guest/config
-                  (craneLib.fileset.commonCargoSources ./src)
-                  (craneLib.fileset.commonCargoSources ./tests)
-                ]
-              );
-            };
 
             TEST_GUEST_PATH = lib.makeBinPath [ test-guest.packages."${system}".test-guest ];
           }
@@ -120,23 +113,7 @@
 
           formatting = treefmt.check self;
 
-          qemu-wrapper-clippy = craneLib.cargoClippy (
-            commonArgsAndCargoArtifacts
-            // {
-              src = lib.fileset.toSource {
-                root = ./.;
-                fileset = lib.fileset.unions (
-                  rootCargoSources
-                  ++ [
-                    ./test-guest/config
-                    (craneLib.fileset.commonCargoSources ./src)
-                    (craneLib.fileset.commonCargoSources ./tests)
-                  ]
-                );
-              };
-            }
-          );
-
+          qemu-wrapper-clippy = craneLib.cargoClippy commonArgsAndCargoArtifacts;
           qemu-wrapper-doc = craneLib.cargoDoc commonArgsAndCargoArtifacts;
         };
 
