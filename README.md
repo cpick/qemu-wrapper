@@ -6,6 +6,19 @@ Wrap QEMU and convert a SIGINT (Ctrl+C) into a `system_powerdown`
 Without a preceeding `system_powerdown`, QEMU will flush its disks and halt the machine without
 notifying the operating system.
 
+## Usage
+
+```sh
+qemu-wrapper --ready-for-exit-signal-port 0xf5 --exit-port 0xf4 --exit-code 7 x86_64 <QEMU_ARGUMENTS>
+```
+
+The x86 guest signals that it's ready to handle a `system_powerdown` by writing any 1-byte value to
+the `--ready-for-exit-signal-port` I/O port. A SIGINT received earlier is deferred until then.
+
+The guest exits by writing to the `--exit-port` I/O port. QEMU's `isa-debug-exit` device converts the
+written value to the exit status `(value << 1) | 1`, which the wrapper converts to 0 if it matches
+`--exit-code`.
+
 ## Building
 
 ```sh

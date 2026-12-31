@@ -31,7 +31,7 @@ const PORT_DATA: u8 = {
 // must match QEMU's isa-debug-exit device's iobase
 const EXIT_PORT: u8 = include!(concat!(env!("CARGO_MANIFEST_DIR"), "/config/exit-port"));
 
-// must match qemu-wrapper's ready plugin's OPCODE
+// must match qemu-wrapper's --ready-for-exit-signal-port argument
 const READY_FOR_EXIT_SIGNAL_PORT: u8 = include!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/config/ready-for-exit-signal-port"
@@ -128,7 +128,6 @@ fn main() -> Status {
 
     info!("indicating virtual machine is ready for exit signal");
     unsafe {
-        // must match qemu-wrapper's ready plugin's OPCODE
         asm!(
             "out {port}, al",
             in("al") PORT_DATA,

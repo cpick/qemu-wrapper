@@ -29,7 +29,7 @@ use nix::{
         signal::{Signal, kill},
         wait::{WaitPidFlag, WaitStatus, waitpid},
     },
-    unistd::{ForkResult, Pid, fork, pipe, setpgid},
+    unistd::{ForkResult, Pid, fork, setpgid},
 };
 use sigmask_guard::SigmaskGuard;
 use signal_hook::{
@@ -39,16 +39,15 @@ use signal_hook::{
 };
 use std::{
     convert::Infallible,
-    env,
-    io::Write as _,
+    io::{Read as _, Write as _},
     os::{
-        fd::{AsFd, AsRawFd, OwnedFd},
+        fd::{AsFd as _, AsRawFd as _},
         unix::{
             net::UnixStream,
             process::{ExitStatusExt as _, parent_id},
         },
     },
-    path::{Path, PathBuf},
+    path::Path,
     process::{self, Child, Command},
 };
 use stop_guard::StopGuard;
@@ -60,18 +59,28 @@ pub struct QemuWrapper {
 
 type Signals = SignalsInfo<WithRawSiginfo>;
 
+/// Whether the VM is ready for a powerdown message
+enum VmReady {
+    Waiting(UnixStream),
+    Ready,
+    Closed, // QEMU closed its end (eg: exited) before VM was ready
+}
+
+impl VmReady {
+    fn read(mut reader: &UnixStream) -> Result<Self> {
+        // only the first byte matters, QEMU discards any that follow once `reader` is closed
+        Ok(match reader.read(&mut [0]).context("read")? {
+            0 => Self::Closed,
+            _ => Self::Ready,
+        })
+    }
+}
+
 fn spawn_qemu_child(
     arguments: ChildArguments,
     listener: &Path,
-    vm_close_on_ready: OwnedFd,
+    vm_ready_writer: UnixStream,
 ) -> Result<Child> {
-    #[cfg(target_os = "macos")]
-    const PLUGIN_EXTENSION: &str = "dylib";
-    #[cfg(target_os = "windows")]
-    const PLUGIN_EXTENSION: &str = "dll";
-    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-    const PLUGIN_EXTENSION: &str = "so";
-
     let ChildArguments {
         ready_for_exit_signal_port,
         exit_port,
@@ -79,12 +88,10 @@ fn spawn_qemu_child(
         qemu_arguments,
     } = arguments;
 
-    let mut plugin = PathBuf::from("libqemu_plugin_ready");
-    plugin.set_extension(PLUGIN_EXTENSION);
-
-    if let Some(plugin_path) = env::var_os("QEMU_PLUGIN_PATH") {
-        plugin = PathBuf::from_iter([plugin_path, plugin.into_os_string()]);
-    }
+    // clear FD_CLOEXEC so QEMU inherits file descriptor
+    fcntl(&vm_ready_writer, FcntlArg::F_SETFD(FdFlag::empty()))
+        .map(drop)
+        .context("fcntl set fd")?;
 
     let program = format!("qemu-system-{guest_architecture}");
     let result = Command::new(&program)
@@ -100,19 +107,15 @@ fn spawn_qemu_child(
             "monitor-hmp,id=monitor0,chardev=mon0",
             "-device",
             &format!("isa-debug-exit,iobase={exit_port:#04x},iosize=0x01"),
-            "-plugin",
-            &format!(
-                "{},port={ready_for_exit_signal_port},fd={}",
-                plugin
-                    .to_str()
-                    .ok_or_else(|| anyhow!("invalid plugin: '{}'", plugin.display()))?,
-                vm_close_on_ready.as_raw_fd()
-            ),
+            "-chardev",
+            &format!("socket,id=ready0,fd={}", vm_ready_writer.as_raw_fd()),
+            "-device",
+            &format!("isa-debugcon,iobase={ready_for_exit_signal_port:#04x},chardev=ready0"),
         ])
         .args(qemu_arguments)
         .spawn()
         .with_context(|| format!("spawn command: '{program:?}' ..."));
-    drop(vm_close_on_ready); // placate clippy
+    drop(vm_ready_writer); // placate clippy
     result
 }
 
@@ -159,14 +162,9 @@ impl QemuWrapper {
         let listener = MonitorListener::new().context("new monitor socket")?;
         let mut terminal = TerminalGuard::new().context("new terminal guard")?;
 
-        let (vm_close_on_ready_reader, vm_close_on_ready_writer) = pipe().context("pipe")?;
-        // set FD_CLOEXEC so child doesn't inherit file descriptor
-        fcntl(
-            &vm_close_on_ready_reader,
-            FcntlArg::F_SETFD(FdFlag::FD_CLOEXEC),
-        )
-        .map(drop)
-        .context("fcntl set fd")?;
+        // QEMU only accepts an inherited file descriptor for a chardev if it's a socket
+        let (vm_ready_reader, vm_ready_writer) =
+            UnixStream::pair().context("vm ready socket pair")?;
 
         let Arguments {
             child_arguments,
@@ -175,18 +173,17 @@ impl QemuWrapper {
 
         // spawn grandchild
 
-        let mut grandchild =
-            spawn_qemu_child(child_arguments, listener.path(), vm_close_on_ready_writer)
-                .context("spawn qemu grandchild")?;
+        let mut grandchild = spawn_qemu_child(child_arguments, listener.path(), vm_ready_writer)
+            .context("spawn qemu grandchild")?;
 
         // handle events
         let mut listener = Some(listener);
         let mut monitor = Option::<UnixStream>::None;
-        let mut vm_close_on_ready = Some(vm_close_on_ready_reader);
+        let mut vm_ready = VmReady::Waiting(vm_ready_reader);
         let mut powerdown_grandchild = false;
         loop {
             // if powerdown requested and grandchild's VM is ready for powerdown message
-            if powerdown_grandchild && vm_close_on_ready.is_none() {
+            if powerdown_grandchild && matches!(vm_ready, VmReady::Ready) {
                 // and grandchild has connected to monitor
                 if let Some(monitor) = &mut monitor {
                     // request powerdown
@@ -200,8 +197,8 @@ impl QemuWrapper {
             if let Some(listener) = &listener {
                 fds.insert(listener.as_fd());
             }
-            if let Some(vm_close_on_ready) = &vm_close_on_ready {
-                fds.insert(vm_close_on_ready.as_fd());
+            if let VmReady::Waiting(reader) = &vm_ready {
+                fds.insert(reader.as_fd());
             }
 
             // wait for event
@@ -213,11 +210,14 @@ impl QemuWrapper {
                 None,
                 Some(self.sigmask.previous()),
             ) {
-                // monitor connection
+                // monitor connection or VM ready
                 Ok(mut fds_length) => {
-                    let contains_vm_close_on_ready = vm_close_on_ready
-                        .as_ref()
-                        .is_some_and(|fd| fds.contains(fd.as_fd()));
+                    let next_vm_ready = match &vm_ready {
+                        VmReady::Waiting(reader) if fds.contains(reader.as_fd()) => {
+                            Some(VmReady::read(reader).context("vm ready read")?)
+                        }
+                        _ => None,
+                    };
 
                     if listener.as_ref().is_some_and(|fd| fds.contains(fd.as_fd())) {
                         fds_length -= 1;
@@ -232,12 +232,13 @@ impl QemuWrapper {
                         assert!(previous.is_none(), "monitor already accepted");
                     }
 
-                    if contains_vm_close_on_ready {
+                    if let Some(next_vm_ready) = next_vm_ready {
                         fds_length -= 1;
 
-                        info!("QEMU has signaled that VM is ready");
-
-                        drop(vm_close_on_ready.take());
+                        if matches!(next_vm_ready, VmReady::Ready) {
+                            info!("VM has signaled that it is ready");
+                        }
+                        vm_ready = next_vm_ready;
                     }
 
                     assert_eq!(fds_length, 0, "unexpected fds length");
