@@ -38,7 +38,7 @@ Commit each logically-distinct change separately and ensure `nix flake check` pa
 
 ### Crates
 
-Apply all semver-compatible updates in both workspaces:
+Apply all semver-compatible updates to both crates:
 ```sh
 nix develop
 (cd test-guest && cargo update --verbose)

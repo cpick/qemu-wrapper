@@ -1,6 +1,3 @@
-[workspace]
-# intentionally empty, prevents searching parent directories for a workspace
-
 [package]
 name = "qemu-wrapper"
 version = "0.1.0"

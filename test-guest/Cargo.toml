@@ -1,6 +1,3 @@
-[workspace]
-# intentionally empty, see: https://github.com/rust-lang/cargo/issues/10872#issuecomment-1188590433
-
 [package]
 name = "test-guest"
 version = "0.1.0"
